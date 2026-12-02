@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café Ledger — ระบบจัดการค่าใช้จ่าย</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-icon">☕</div><div><strong>Café Ledger</strong><small>Expense Intelligence</small></div></div>
+    <div class="nav-label">WORKSPACE</div>
+    <nav id="nav">
+      <button class="nav-item active" data-page="dashboard">◫ <span>ภาพรวมค่าใช้จ่าย</span></button>
+      <button class="nav-item" data-page="scan">▣ <span>อัปโหลดใบเสร็จ</span></button>
+      <button class="nav-item" data-page="review">☷ <span>ตรวจสอบและจำแนก</span></button>
+      <button class="nav-item" data-page="history">▤ <span>ประวัติค่าใช้จ่าย</span></button>
+      <button class="nav-item" data-page="reports">◴ <span>รายงานและสถิติ</span></button>
+      <button class="nav-item" data-page="model">◎ <span>ประสิทธิภาพโมเดล</span></button>
+    </nav>
+    <div class="sidebar-foot"><div class="status-dot" id="statusDot"></div> <span id="statusTitle">กำลังเชื่อมต่อระบบ…</span><p id="statusDetail">OCR • LSTM • Database</p></div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="menu-toggle" id="menuToggle" aria-label="เปิดเมนู">☰</button>
+      <div class="breadcrumb">Café Ledger <span>/</span> <b id="crumb">ภาพรวมค่าใช้จ่าย</b></div>
+      <div class="top-right"><span class="date-pill" id="today"></span><div class="avatar">CL</div></div>
+    </header>
+
+    <main class="content">
+      <!-- 1. Dashboard -->
+      <section class="page active" id="page-dashboard">
+        <div class="page-head"><div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>ภาพรวมค่าใช้จ่าย <span>✦</span></h1><p>ติดตามรายจ่ายของคาเฟ่ได้ในที่เดียว</p></div><button class="btn primary" data-go="scan">＋ เพิ่มใบเสร็จใหม่</button></div>
+        <div class="metrics" id="metrics"></div>
+        <div class="dashboard-grid">
+          <article class="panel chart-panel"><div class="panel-head"><div><h3>แนวโน้มค่าใช้จ่าย</h3><p>รายจ่าย 6 เดือนล่าสุด</p></div><span class="tag">รายเดือน</span></div><div id="monthlyBars" class="bars"></div></article>
+          <article class="panel"><div class="panel-head"><div><h3>สัดส่วนตามหมวดหมู่</h3><p>แยกตามประเภทค่าใช้จ่าย</p></div></div><div class="donut-wrap"><div id="donut" class="donut"><div id="donutTotal" class="donut-center"></div></div><div id="legend" class="legend"></div></div></article>
+        </div>
+        <article class="panel recent"><div class="panel-head"><div><h3>รายการล่าสุด</h3><p>รายการที่บันทึกไว้ล่าสุด</p></div><button class="text-btn" data-go="history">ดูทั้งหมด →</button></div><div id="recentTable"></div></article>
+      </section>
+
+      <!-- 2. Scan receipt -->
+      <section class="page" id="page-scan">
+        <div class="page-head"><div><div class="eyebrow">RECEIPT SCANNER</div><h1>อัปโหลดใบเสร็จ</h1><p>เพิ่มรูปใบเสร็จ ให้ระบบอ่านข้อความด้วย OCR และตรวจสอบก่อนบันทึก</p></div></div>
+        <div class="two-col">
+          <article class="panel">
+            <div class="panel-head"><div><h3>เลือกรูปใบเสร็จ</h3><p>รองรับ JPG, PNG, WEBP ขนาดไม่เกิน 8 MB</p></div><span class="tag">OCR • ไทย/อังกฤษ</span></div>
+            <label class="dropzone" id="dropzone"><input type="file" id="receiptFile" accept="image/png,image/jpeg,image/webp" capture="environment" hidden><span class="upload-icon">⇧</span><strong>คลิกเพื่อเลือกรูป ถ่ายภาพ หรือวางไฟล์ที่นี่</strong><small>ถ่ายให้เห็นใบเสร็จทั้งใบ แสงสว่าง และไม่เอียง</small></label>
+            <div id="filePreview" class="file-preview hidden"><img id="previewImage" alt="ตัวอย่างใบเสร็จ"><div id="fileName"></div></div>
+            <div class="notice">ระบบจะอ่านชื่อสินค้า วันที่ และจำนวนเงินด้วย OCR จากนั้นส่งชื่อสินค้าให้โมเดล LSTM จำแนกหมวดหมู่ — คุณตรวจสอบและแก้ไขได้ทุกช่องก่อนบันทึก</div>
+            <button class="btn primary full" id="runOcr" disabled>อ่านใบเสร็จด้วย OCR →</button>
+            <button class="btn outline full slim" id="continueReview">กรอกรายการเองโดยไม่ใช้ OCR</button>
+          </article>
+          <article class="panel steps-panel">
+            <h3>ขั้นตอนการทำงาน</h3>
+            <div class="step" data-step="1"><span>01</span><div><b>อัปโหลดใบเสร็จ</b><p>เลือกหรือถ่ายภาพใบเสร็จจากอุปกรณ์</p></div></div>
+            <div class="step" data-step="2"><span>02</span><div><b>อ่านข้อความด้วย OCR</b><p>ดึงชื่อสินค้า วันที่ และจำนวนเงินจากภาพ</p></div></div>
+            <div class="step" data-step="3"><span>03</span><div><b>ตรวจสอบและจำแนก</b><p>แก้ไขข้อมูลที่อ่านผิด และดูหมวดหมู่ที่ LSTM ทำนาย</p></div></div>
+            <div class="step" data-step="4"><span>04</span><div><b>บันทึกและสรุปผล</b><p>จัดเก็บในฐานข้อมูล แสดงบน Dashboard และรายงาน</p></div></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 3. Review & categorize -->
+      <section class="page" id="page-review">
+        <div class="page-head"><div><div class="eyebrow">REVIEW & CATEGORIZE</div><h1>ตรวจสอบและจำแนก</h1><p>ตรวจสอบข้อมูลที่อ่านได้ ยืนยันหมวดหมู่ แล้วบันทึก</p></div></div>
+        <div class="two-col review-cols">
+          <article class="panel">
+            <div class="panel-head"><div><h3 id="formTitle">เพิ่มรายการค่าใช้จ่าย</h3><p>ช่องที่มี * จำเป็นต้องกรอก</p></div><span class="tag" id="reviewTag">Manual Review</span></div>
+            <form id="expenseForm" novalidate>
+              <input type="hidden" id="editId">
+              <div class="field-grid">
+                <label class="field">วันที่ซื้อ *<input id="expenseDate" required type="date"></label>
+                <label class="field">ร้านค้า / หมายเหตุ<input id="merchant" maxlength="120" placeholder="เช่น ร้านขายวัตถุดิบ"></label>
+              </div>
+              <div class="items-head"><span>ชื่อสินค้า / รายการ *</span><span>จำนวนเงิน (บาท) *</span><span>หมวดหมู่ *</span><span></span></div>
+              <div id="itemRows"></div>
+              <div class="items-tools">
+                <button type="button" class="btn outline" id="addRow">＋ เพิ่มรายการ</button>
+                <button type="button" class="btn outline" id="predictAll">✦ จำแนกด้วย AI</button>
+              </div>
+              <div class="sum-line" id="sumLine"></div>
+              <div class="notice" id="reviewNotice">พิมพ์ชื่อสินค้าแล้วระบบจะแนะนำหมวดหมู่ให้อัตโนมัติ คุณเปลี่ยนหมวดได้เสมอ — รายการที่ความมั่นใจต่ำจะถูกไฮไลต์ให้ตรวจสอบ</div>
+              <div class="form-actions"><button type="button" class="btn outline" id="resetForm">ล้างข้อมูล</button><button class="btn primary" type="submit" id="saveBtn">✓ บันทึกรายการ</button></div>
+            </form>
+          </article>
+          <article class="panel">
+            <div id="reviewReceipt" class="hidden">
+              <h3>ภาพใบเสร็จ</h3><p class="muted">เทียบข้อมูลกับภาพต้นฉบับ</p>
+              <div class="file-preview"><img id="reviewImage" alt="ภาพใบเสร็จ"></div>
+              <details class="raw-text"><summary>ข้อความที่ OCR อ่านได้</summary><pre id="rawText"></pre></details>
+            </div>
+            <h3 class="guide-title">หมวดหมู่ที่ระบบรองรับ</h3><p class="muted">ใช้หมวดหมู่เดียวกันสำหรับการฝึกโมเดลและจัดทำรายงาน</p>
+            <div id="categoryGuide"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 4. History -->
+      <section class="page" id="page-history">
+        <div class="page-head"><div><div class="eyebrow">EXPENSE HISTORY</div><h1>ประวัติค่าใช้จ่าย</h1><p>ค้นหาและจัดการรายการที่บันทึกไว้</p></div><button class="btn primary" data-go="review" data-fresh>＋ เพิ่มรายการ</button></div>
+        <article class="panel">
+          <div class="filters"><input id="searchInput" placeholder="⌕ ค้นหาชื่อสินค้า / ร้านค้า"><select id="filterCategory"></select><input type="month" id="filterMonth"><button class="btn outline" id="clearFilters">ล้างตัวกรอง</button></div>
+          <div id="historyTable"></div>
+          <div class="table-foot"><span id="historyCount"></span><button class="btn outline" id="exportCsv">↓ ส่งออก CSV</button></div>
+        </article>
+      </section>
+
+      <!-- 5. Reports -->
+      <section class="page" id="page-reports">
+        <div class="page-head"><div><div class="eyebrow">INSIGHTS & REPORTS</div><h1>รายงานและสถิติ</h1><p>ดูสรุปรายจ่ายตามเดือนและหมวดหมู่</p></div><button class="btn outline" id="reportExport">↓ ดาวน์โหลด CSV</button></div>
+        <div class="report-filter"><label>เลือกเดือน <input id="reportMonth" type="month"></label><button class="btn outline" id="allMonths">ทุกเดือน</button></div>
+        <div class="metrics" id="reportMetrics"></div>
+        <div class="two-col">
+          <article class="panel"><h3>รายจ่ายตามหมวดหมู่</h3><p class="muted">เปรียบเทียบยอดใช้จ่ายในแต่ละประเภท</p><div id="categoryBars" class="category-bars"></div></article>
+          <article class="panel"><h3>รายจ่ายรายวัน</h3><p class="muted">แสดงวันที่มีการบันทึกรายจ่าย</p><div id="dailyList" class="daily-list"></div></article>
+        </div>
+      </section>
+
+      <!-- 6. Model evaluation -->
+      <section class="page" id="page-model">
+        <div class="page-head"><div><div class="eyebrow">MODEL EVALUATION</div><h1>ประสิทธิภาพโมเดล</h1><p>ผลการประเมินโมเดล LSTM บนชุดทดสอบ และการใช้งานจริง</p></div><span class="tag" id="modelTag">—</span></div>
+        <div class="metrics" id="modelMetrics"></div>
+        <article class="panel full-panel"><div class="panel-head"><div><h3>ก่อน vs หลัง Tuning</h3><p>Baseline (LSTM ก่อน Tuning) เทียบกับโมเดลสุดท้าย บนชุดทดสอบ (เฉลี่ยหลาย seed)</p></div><span class="tag">Test set</span></div>
+          <div class="two-col inner-cols"><div id="beforeAfter"></div><img id="beforeAfterImg" class="curve-img" alt="กราฟเปรียบเทียบก่อนและหลัง Tuning"></div></article>
+        <article class="panel full-panel"><div class="panel-head"><div><h3>การทดลอง Model Tuning & Optimization</h3><p>ปรับทีละขั้นจาก Baseline • เลือกค่าด้วย Validation Macro F1</p></div><span class="tag">Validation set</span></div>
+          <div id="tuningTable"></div>
+          <details class="raw-text"><summary>ดูกราฟสรุปทุกการทดลอง และ Adam vs SGD</summary><img id="stagesImg" class="curve-img" alt="กราฟผลการทดลองแต่ละขั้น"><img id="optImg" class="curve-img" alt="กราฟเปรียบเทียบ Optimizer" style="margin-top:14px"></details></article>
+        <div class="two-col">
+          <article class="panel"><div class="panel-head"><div><h3>ผลรายหมวดหมู่</h3><p>Precision / Recall / F1 บนชุดทดสอบ</p></div></div><div id="perClass"></div></article>
+          <article class="panel"><div class="panel-head"><div><h3>Confusion Matrix</h3><p>แถว = หมวดจริง • คอลัมน์ = หมวดที่ทำนาย</p></div></div><div id="confusion"></div></article>
+        </div>
+        <div class="two-col">
+          <article class="panel"><div class="panel-head"><div><h3>การตั้งค่าโมเดลที่ใช้งาน</h3><p>ผลลัพธ์จากการ Tuning</p></div></div><div id="finalConfig"></div><div class="notice subtle" id="splitNote"></div></article>
+          <article class="panel"><div class="panel-head"><div><h3>กราฟการฝึกโมเดลที่ใช้งาน</h3><p>Loss และ Validation metrics ต่อ epoch</p></div></div><img id="curveImg" class="curve-img" alt="กราฟการฝึกโมเดล"></article>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

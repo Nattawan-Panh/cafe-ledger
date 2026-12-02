@@ -1,0 +1,15 @@
+{
+  "embed": 64,
+  "hidden": 128,
+  "optimizer": "adam",
+  "lr": 0.005,
+  "momentum": 0.0,
+  "batch": 32,
+  "epochs": 30,
+  "scheduler": "none",
+  "dropout": 0.0,
+  "weight_decay": 0.0,
+  "class_weights": false,
+  "early_stopping": true,
+  "patience": 4
+}

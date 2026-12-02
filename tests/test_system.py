@@ -1,0 +1,109 @@
+"""ทดสอบระบบตาม Proposal 3.3 — รัน: python -m pytest -q"""
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+os.environ["CAFE_DB_PATH"] = str(Path(tempfile.mkdtemp()) / "test.db")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from backend.app.main import app  # noqa: E402
+from backend.app.receipt_parser import parse_date, parse_receipt  # noqa: E402
+
+SAMPLE = Path(__file__).parent / "sample_receipt.png"
+TEXT = """ร้านทดสอบ
+วันที่ 21/11/2569
+2 x แป้งเค้ก 1 กก.     90.00
+ผลไม้รวมกระป๋อง       45.50
+แก้วกระดาษ แพ็ค 50  1,250.00
+Subtotal              1,385.50
+รวมทั้งสิ้น            1,385.50
+เงินสด                2,000.00
+ทอน                     614.50
+"""
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def test_parse_receipt_items_total_and_date():
+    r = parse_receipt(TEXT)
+    assert r["merchant"] == "ร้านทดสอบ"
+    assert r["date"] == "2026-11-21"
+    assert [i["amount"] for i in r["items"]] == [90.0, 45.5, 1250.0]
+    assert r["items"][1]["name"] == "ผลไม้รวมกระป๋อง"     # "รวม" กลางชื่อไม่ถูกตีเป็นยอดรวม
+    assert r["items"][0]["quantity"] == 2
+    assert r["total"] == 1385.5 and r["total_matches_items"]
+
+
+@pytest.mark.parametrize("s,expected", [
+    ("22 พ.ย. 2569", "2026-11-22"), ("2026-11-03", "2026-11-03"), ("05/11/69", "2026-11-05"),
+    ("12 Nov 2026", "2026-11-12"), ("๒๑/๑๑/๒๕๖๙", "2026-11-21"), ("ไม่มีวันที่", None),
+])
+def test_parse_date(s, expected):
+    assert parse_date(s) == expected
+
+
+def test_ocr_reads_sample(client):
+    if not client.get("/api/health").json()["ocr"]["ready"]:
+        pytest.skip("tesseract not installed")
+    if not SAMPLE.exists():
+        pytest.skip("run tests/make_sample_receipt.py first")
+    r = client.post("/api/ocr", files={"file": ("r.png", SAMPLE.read_bytes(), "image/png")}).json()
+    assert r["total"] == 985.0
+    assert len(r["items"]) >= 5
+
+
+def test_ocr_rejects_non_image(client):
+    r = client.post("/api/ocr", files={"file": ("x.png", b"not an image", "image/png")})
+    assert r.status_code == 422
+
+
+def test_predict_returns_known_category(client):
+    if not client.get("/api/health").json()["model"]["ready"]:
+        pytest.skip("model not trained")
+    res = client.post("/api/predict", json={"names": ["เมล็ดกาแฟคั่วกลาง", "แก้วกระดาษ 16oz"]}).json()["results"]
+    assert res[0]["category"] == "วัตถุดิบเครื่องดื่ม"
+    assert res[1]["category"] == "บรรจุภัณฑ์"
+    assert 0 <= res[0]["confidence"] <= 1
+
+
+def test_saved_record_matches_and_dashboard_totals(client):
+    items = [
+        {"name": "นมสด", "amount": 96, "date": "2026-10-05", "category": "วัตถุดิบเครื่องดื่ม",
+         "predicted_category": "วัตถุดิบเครื่องดื่ม", "confidence": 0.9, "source": "ocr"},
+        {"name": "เนยจืด", "amount": 189.5, "date": "2026-10-05", "category": "วัตถุดิบทำขนม",
+         "predicted_category": "วัตถุดิบเครื่องดื่ม", "confidence": 0.4, "source": "ocr"},
+        {"name": "ถุงขยะ", "amount": 50, "date": "2026-09-30", "category": "อุปกรณ์ทำความสะอาด"},
+    ]
+    saved = client.post("/api/expenses/bulk", json={"items": items}).json()
+    assert [(s["name"], s["amount"], s["date"], s["category"]) for s in saved] == \
+           [(i["name"], i["amount"], i["date"], i["category"]) for i in items]
+    s = client.get("/api/summary?month=2026-10").json()
+    assert s["total"] == 285.5 and s["count"] == 2
+    assert {d["date"]: d["total"] for d in s["daily"]} == {"2026-10-05": 285.5}
+    cats = {c["category"]: c["total"] for c in s["by_category"]}
+    assert cats["วัตถุดิบทำขนม"] == 189.5 and cats["อุปกรณ์ทำความสะอาด"] == 0
+    usage = client.get("/api/model").json()["usage"]
+    assert usage["predicted_items"] == 2 and usage["accepted_without_change"] == 1
+
+
+def test_edit_and_delete(client):
+    e = client.post("/api/expenses", json={"name": "ค่าแก๊ส", "amount": 420, "date": "2026-11-01",
+                                           "category": "อื่น ๆ"}).json()
+    assert client.put(f"/api/expenses/{e['id']}", json={"amount": 450}).json()["amount"] == 450
+    assert client.delete(f"/api/expenses/{e['id']}").status_code == 204
+    assert client.delete(f"/api/expenses/{e['id']}").status_code == 404
+
+
+@pytest.mark.parametrize("bad", [
+    {"amount": -1}, {"category": "hack"}, {"date": "2026-13-40"}, {"name": ""},
+])
+def test_validation(client, bad):
+    body = {"name": "x", "amount": 10, "date": "2026-11-01", "category": "อื่น ๆ", **bad}
+    assert client.post("/api/expenses", json=body).status_code == 422
