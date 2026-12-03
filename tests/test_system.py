@@ -13,6 +13,7 @@ from backend.app.main import app  # noqa: E402
 from backend.app.receipt_parser import parse_date, parse_receipt  # noqa: E402
 
 SAMPLE = Path(__file__).parent / "sample_receipt.png"
+CAFE_SAMPLE = Path(__file__).parent / "sample_cafe_receipt.png"
 TEXT = """ร้านทดสอบ
 วันที่ 21/11/2569
 2 x แป้งเค้ก 1 กก.     90.00
@@ -122,3 +123,76 @@ def test_password_protection(monkeypatch):
         assert c.get("/api/expenses", headers={"Authorization": f"Basic {bad}"}).status_code == 401
         ok = base64.b64encode(b"cafe:s3cret").decode()
         assert c.get("/api/expenses", headers={"Authorization": f"Basic {ok}"}).status_code == 200
+
+
+# ---------- ใบเสร็จร้านอาหาร/คาเฟ่: ต้องไม่เก็บเลขโต๊ะ คิว เวลา ยอดรวม การชำระเงิน ----------
+CAFE_TEXT = """Sweet Moment Café
+สาขาสยาม
+โต๊ะ 5
+คิว 23
+Order #1045
+วันที่ 02/12/2569 เวลา 14:30
+พนักงาน: มายด์
+ลูกค้า 2 ท่าน
+ลาเต้เย็น x2 130.00
+ชาไทย 60.00
+เค้กช็อกโกแลต 95.00
+รวมมิตรน้ำแข็งใส 85.00
+รวม 4 รายการ
+Subtotal 370.00
+Service Charge 10% 37.00
+VAT 7% 28.49
+ยอดรวม 435.49
+เงินสด 500.00
+เงินทอน 64.51
+Tel. 02-123-4567
+ขอบคุณที่ใช้บริการ
+"""
+# OCR อ่านคำสำคัญเพี้ยน: "ยอดรวม"->"ยอครวม", "เงินสด"->"เงนสด", "โต๊ะ"->"โตะ"
+NOISY_TEXT = """Sweet Moment Cafe
+โตะ 5
+Table 5
+คิว: 23
+Time 14:30
+ลาเต้เย็น 130.00
+ชาไทย 60.00
+Pastel Cake 95.00
+ยอครวม 285.00
+เงนสด 500.00
+ทอน 215.00
+"""
+INTEGER_TEXT = """ร้านกาแฟบ้านสวน
+โต๊ะ 12
+อเมริกาโน่ 55
+มัทฉะลาเต้ 75
+บราวนี่ 45
+รวม 175
+รับเงิน 200
+ทอน 25
+"""
+
+
+@pytest.mark.parametrize("text,names,total", [
+    (CAFE_TEXT, ["ลาเต้เย็น", "ชาไทย", "เค้กช็อกโกแลต", "รวมมิตรน้ำแข็งใส"], 435.49),
+    (NOISY_TEXT, ["ลาเต้เย็น", "ชาไทย", "Pastel Cake"], 285.0),
+    (INTEGER_TEXT, ["อเมริกาโน่", "มัทฉะลาเต้", "บราวนี่"], 175.0),
+])
+def test_parse_only_food_items(text, names, total):
+    r = parse_receipt(text)
+    assert [i["name"] for i in r["items"]] == names
+    assert r["total"] == total
+
+
+def test_trailing_quantity():
+    r = parse_receipt(CAFE_TEXT)
+    assert r["items"][0]["quantity"] == 2 and r["items"][0]["amount"] == 130.0
+
+
+def test_ocr_cafe_receipt_image(client):
+    if not client.get("/api/health").json()["ocr"]["ready"]:
+        pytest.skip("tesseract not installed")
+    if not CAFE_SAMPLE.exists():
+        pytest.skip("run tests/make_sample_receipt.py first")
+    r = client.post("/api/ocr", files={"file": ("c.png", CAFE_SAMPLE.read_bytes(), "image/png")}).json()
+    assert [i["amount"] for i in r["items"]] == [130.0, 60.0, 95.0, 85.0]
+    assert r["total"] == 435.49

@@ -18,21 +18,74 @@ THAI_MONTHS = {
 EN_MONTHS = {m: i + 1 for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
 
-# บรรทัดยอดรวมต้อง "ขึ้นต้น" ด้วยคำเหล่านี้ (กันไม่ให้ชนกับชื่อสินค้า เช่น "ผลไม้รวม")
-TOTAL_RE = re.compile(r"^[^\wก-๙]*(รวมทั้งสิ้น|ยอดสุทธิ|ยอดรวม|รวมเงิน|รวม|grand\s*total|net\s*total|total|amount\s*due|ยอดชำระ)", re.I)
-SUBTOTAL_RE = re.compile(r"sub\s*total|ก่อนภาษี|vat|ภาษี", re.I)
-SKIP_WORDS = [
-    "grand total", "net total", "total", "amount due", "รวมทั้งสิ้น", "ยอดสุทธิ", "ยอดรวม", "รวมเงิน", "ยอดชำระ",
-    "subtotal", "sub total", "vat", "ภาษี", "tax", "เงินสด", "cash", "ทอน", "change", "ส่วนลด", "discount",
-    "ชำระ", "บัตร", "card", "credit", "qr", "promptpay", "พร้อมเพย์", "โอน", "transfer", "tel", "โทร",
-    "เลขประจำตัว", "ใบกำกับ", "invoice", "receipt", "ใบเสร็จ", "สมาชิก", "member", "คะแนน", "point",
-    "rounding", "ปัดเศษ", "จำนวนชิ้น", "items", "qty", "pos", "cashier", "พนักงาน", "เลขที่", "no.", "ขอบคุณ",
-    "thank", "service charge", "ค่าบริการ", "balance", "คงเหลือ",
-]
+# ---------- การจัดประเภทบรรทัด ----------
+# เทียบคำโดยตัดสระบน/ล่างและวรรณยุกต์ออกก่อน เพราะ OCR มักอ่านส่วนนี้ผิด/หาย
+# (เช่น "ยอดรวม" -> "ยอครวม", "เงินสด" -> "เงนสด", "โต๊ะ" -> "โตะ")
+_THAI_MARKS = re.compile("[ัิ-ฺ็-๎]")
 
-PRICE_AT_END = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?:บาท|฿|thb|b)?\s*$", re.I)
+
+def _key(s: str) -> str:
+    s = _THAI_MARKS.sub("", s.lower())
+    s = s.replace("ค", "ด").replace("0", "o")          # ด/ค และ o/0 ที่ OCR สับสนบ่อย
+    return re.sub(r"^[^a-zก-๙]+", "", s)               # ตัดสัญลักษณ์นำหน้า เช่น "* ", "| "
+
+
+def _words(*ws: str) -> list[str]:
+    return [_key(w) for w in ws]
+
+
+# ยอดรวม: ต้องอยู่ "ต้นบรรทัด" (กัน "ผลไม้รวม") — หลังเจอบรรทัดนี้จะไม่เก็บรายการสินค้าเพิ่ม
+TOTAL_START = _words("รวมทั้งสิ้น", "รวมทั้งหมด", "รวมสุทธิ", "รวมเงิน", "ยอดสุทธิ", "ยอดรวม", "ยอดชำระ",
+                     "ยอดเงิน", "ยอดที่ต้องชำระ", "ราคารวม", "ราคาสุทธิ", "สุทธิ", "total", "grand total",
+                     "net total", "net amount", "amount due", "total due", "amount")
+SUBTOTAL_START = _words("subtotal", "sub total", "sub-total", "ก่อนภาษี", "รวมก่อน", "ยอดก่อน")
+# ข้อมูลประกอบใบเสร็จ (ไม่ใช่สินค้า) — ต้องอยู่ต้นบรรทัด
+META_START = _words(
+    "โต๊ะ", "table", "tbl", "คิว", "queue", "q no", "ออเดอร์", "bill", "บิล",
+    "เลขที่", "receipt", "ใบเสร็จ", "ใบกำกับ", "invoice", "inv", "ref", "pos", "terminal", "tid", "mid",
+    "ลูกค้า", "guest", "pax", "covers", "ท่าน", "cashier", "แคชเชียร์", "พนักงาน", "staff", "server", "ผู้ขาย",
+    "เวลา", "time", "date", "วันที่", "tel", "phone", "โทร", "fax", "สาขา", "branch", "wifi", "password",
+    "สมาชิก", "member", "คะแนน", "point", "แต้ม", "จำนวน", "qty", "items", "item(s)", "รายการ",
+    "เงินสด", "cash", "เงินทอน", "ทอน", "change", "รับเงิน", "เงินรับ", "รับ", "ชำระ", "paid", "payment", "pay",
+    "บัตร", "card", "credit", "debit", "visa", "master", "qr", "promptpay", "พร้อมเพย์", "โอน", "transfer",
+    "ส่วนลด", "discount", "disc", "คูปอง", "coupon", "voucher", "service", "svc", "ค่าบริการ", "บริการ",
+    "vat", "ภาษี", "tax", "rounding", "ปัดเศษ", "คงเหลือ", "balance", "tip", "ทิป",
+)
+# คำที่ชัดเจนว่าไม่ใช่สินค้า ไม่ว่าอยู่ตำแหน่งใด
+META_ANYWHERE = _words("เลขประจำตัวผู้เสียภาษี", "tax id", "tax invoice", "vat 7", "vat7", "service charge",
+                       "ขอบคุณ", "thank you", "promptpay", "พร้อมเพย์", "เงินทอน", "ส่วนลด", "discount")
+
+
+def _starts(key: str, words: list[str]) -> bool:
+    for w in words:
+        if key.startswith(w):
+            rest = key[len(w):len(w) + 1]
+            # คำภาษาอังกฤษต้องจบคำ (กัน "table" ไปชน "tablet", "tel" ชน "teller")
+            if not w[-1].isascii() or not rest or not rest.isalpha():
+                return True
+    return False
+
+
+def line_kind(line: str) -> str:
+    """total | subtotal | meta | other"""
+    k = _key(line)
+    if _starts(k, SUBTOTAL_START):
+        return "subtotal"
+    # "รวม" เดี่ยว ๆ ต้องตามด้วยตัวเลข/สัญลักษณ์ (กันชื่อเมนูอย่าง "รวมมิตร")
+    if _starts(k, TOTAL_START) or re.match(r"รวม(?![ก-๙])", k):
+        return "total"
+    # "order" ต้องตามด้วยเลข/#/: (กันชื่อเมนูอย่าง "Order Special")
+    if re.match(r"order\s*(?:no\.?|#|:|\d)", k):
+        return "meta"
+    if _starts(k, META_START) or any(w in k for w in META_ANYWHERE):
+        return "meta"
+    return "other"
+
+
+PRICE_AT_END = re.compile(r"(?<![\d.,:/#\-])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?:บาท|฿|thb|b)?\s*$", re.I)
 PRICE_ANY = re.compile(r"(?<![\d/:])(\d{1,3}(?:,\d{3})+(?:\.\d{2})|\d+\.\d{2}|\d+)(?![\d/:])")
 LEADING_QTY = re.compile(r"^\s*(\d{1,3})\s*(?:x|×|\*|@|ชิ้น|ea|pcs)?\s+(?=\D)", re.I)
+TRAILING_QTY = re.compile(r"\s+[x×%*]\s*(\d{1,3})\s*$", re.I)   # "ลาเต้ x2" (OCR อาจอ่าน x เป็น %)
 TRAILING_UNIT = re.compile(r"\s+(\d{1,3})\s*(?:x|×|@|\*)\s*\d+(?:[.,]\d+)?\s*$", re.I)
 LETTER = re.compile(r"[a-zA-Z฀-๿]")
 DATE_NUM = re.compile(r"\b(\d{1,4})[/\-.](\d{1,2})[/\-.](\d{2,4})\b")
@@ -86,17 +139,24 @@ def parse_date(text: str) -> str | None:
     return None
 
 
-def _is_skip(line: str) -> bool:
-    low = line.lower()
-    return any(w in low for w in SKIP_WORDS)
-
-
 def _clean_name(name: str) -> str:
     name = TRAILING_UNIT.sub("", name)
+    name = TRAILING_QTY.sub("", name)
     name = LEADING_QTY.sub("", name)
     name = re.sub(r"[.\-_:=|]{2,}", " ", name)
     name = re.sub(r"\s+", " ", name).strip(" .:-*#|")
     return name
+
+
+def _price(line: str):
+    """ราคาท้ายบรรทัด (ไม่นับตัวเลขที่เป็นจำนวนชิ้น เช่น "x2")"""
+    m = PRICE_AT_END.search(line)
+    if not m:
+        return None
+    before = line[: m.start()].rstrip()
+    if before[-1:].lower() in ("x", "×", "@", "*"):
+        return None
+    return m
 
 
 def parse_receipt(raw_text: str) -> dict:
@@ -106,31 +166,51 @@ def parse_receipt(raw_text: str) -> dict:
 
     merchant = ""
     for l in lines[:5]:
-        if len(LETTER.findall(l)) >= 3 and not PRICE_AT_END.search(l) and not parse_date(l) and not _is_skip(l):
+        if len(LETTER.findall(l)) >= 3 and not _price(l) and not parse_date(l) and line_kind(l) == "other":
             merchant = _clean_name(l)[:120]
             break
 
-    totals, items = [], []
+    totals, items, skipped = [], [], []
+    ended = False                      # เจอยอดรวมแล้ว -> บรรทัดถัดไปเป็นการชำระเงิน/ท้ายใบเสร็จ
     for l in lines:
-        if TOTAL_RE.search(l):
-            nums = PRICE_ANY.findall(l)
-            if nums and not SUBTOTAL_RE.search(l):
-                totals.append(_amount(nums[-1]))
+        kind = line_kind(l)
+        m = _price(l)
+        if kind in ("total", "subtotal"):
+            if m and kind == "total":
+                totals.append(_amount(m.group(1)))
+            if m and items:
+                ended = True
+            if m:
+                skipped.append(l)
             continue
-        if _is_skip(l):
-            continue
-        m = PRICE_AT_END.search(l)
         if not m:
             continue
+        if kind == "meta" or ended or parse_date(l):
+            skipped.append(l)
+            continue
         name = _clean_name(l[: m.start()])
-        if len(LETTER.findall(name)) < 2 or parse_date(l):
-            continue
         amount = _amount(m.group(1))
-        if amount <= 0 or amount > 1_000_000:
+        if len(LETTER.findall(name)) < 2 or amount <= 0 or amount > 1_000_000:
+            skipped.append(l)
             continue
-        qty_m = LEADING_QTY.match(l[: m.start()]) or TRAILING_UNIT.search(l[: m.start()])
-        items.append({"name": name[:120], "amount": round(amount, 2),
-                      "quantity": int(qty_m.group(1)) if qty_m else 1})
+        # บรรทัดที่ราคาเท่ากับผลรวมรายการก่อนหน้า = ยอดรวม (กรณี OCR อ่านคำว่า "รวม" ไม่ออก)
+        running = round(sum(i["amount"] for i in items), 2)
+        if len(items) >= 2 and abs(amount - running) < 0.01:
+            totals.append(amount)
+            ended = True
+            skipped.append(l)
+            continue
+        head = l[: m.start()].rstrip()
+        qty_m = LEADING_QTY.match(head) or TRAILING_UNIT.search(head) or TRAILING_QTY.search(head)
+        items.append({"name": name[:120], "amount": round(amount, 2), "decimal": "." in m.group(1),
+                      "quantity": int(qty_m.group(1)) if qty_m else 1, "line": l})
+
+    # ถ้าราคาส่วนใหญ่มีทศนิยม (เช่น 65.00) ตัวเลขที่ไม่มีทศนิยมมักเป็นเลขโต๊ะ/คิว/จำนวน
+    dec = sum(i["decimal"] for i in items)
+    if dec >= 2 and dec >= 0.6 * len(items):
+        skipped += [i["line"] for i in items if not i["decimal"]]
+        items = [i for i in items if i["decimal"]]
+    items = [{k: v for k, v in i.items() if k not in ("decimal", "line")} for i in items]
 
     items_sum = round(sum(i["amount"] for i in items), 2)
     total = max(totals) if totals else (items_sum or None)
@@ -141,4 +221,5 @@ def parse_receipt(raw_text: str) -> dict:
         "items_sum": items_sum,
         "total_matches_items": bool(total) and abs((total or 0) - items_sum) < 0.01,
         "items": items,
+        "skipped_lines": skipped,
     }

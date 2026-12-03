@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pudding Café — ระบบจัดการค่าใช้จ่าย</title>
+<title>Café Ledger — ระบบจัดการค่าใช้จ่าย</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="shell">
   <aside class="sidebar">
-    <div class="brand"><div class="brand-icon">☕</div><div><strong>Pudding Café</strong><small>Expense Intelligence</small></div></div>
+    <div class="brand"><div class="brand-icon">☕</div><div><strong>Café Ledger</strong><small>Expense Intelligence</small></div></div>
     <div class="nav-label">WORKSPACE</div>
     <nav id="nav">
       <button class="nav-item active" data-page="dashboard">◫ <span>ภาพรวมค่าใช้จ่าย</span></button>
@@ -18,7 +18,7 @@
       <button class="nav-item" data-page="history">▤ <span>ประวัติค่าใช้จ่าย</span></button>
       <button class="nav-item" data-page="reports">◴ <span>รายงานและสถิติ</span></button>
     </nav>
-    
+    <div class="sidebar-foot"><div class="status-dot" id="statusDot"></div> <span id="statusTitle">กำลังเชื่อมต่อระบบ…</span><p id="statusDetail"></p></div>
   </aside>
 
   <div class="main">
