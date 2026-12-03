@@ -196,3 +196,17 @@ def test_ocr_cafe_receipt_image(client):
     r = client.post("/api/ocr", files={"file": ("c.png", CAFE_SAMPLE.read_bytes(), "image/png")}).json()
     assert [i["amount"] for i in r["items"]] == [130.0, 60.0, 95.0, 85.0]
     assert r["total"] == 435.49
+
+
+def test_real_restaurant_receipt_ocr_text():
+    """ข้อความ OCR จริงจากรูปใบเสร็จร้านอาหาร: มีคอลัมน์ จำนวน/ราคาต่อหน่วย/ราคารวม,
+    ราคาที่ OCR อ่านจุดเป็นจุลภาค (179,00), "ยอดชําระ" ที่ OCR แยกสระ และ "น้า" แทน "น้ำ" """
+    text = (Path(__file__).parent / "fixture_ocr_restaurant.txt").read_text(encoding="utf-8")
+    r = parse_receipt(text)
+    assert len(r["items"]) == 15
+    assert r["total"] == 1300.0 and r["total_matches_items"]
+    names = [i["name"] for i in r["items"]]
+    assert "ต้มปลาคัง" in names and "น้ำแข็ง" in names and "LEO 3 ขวด" in names
+    assert not any("ยอด" in n for n in names)
+    assert next(i for i in r["items"] if i["name"] == "น้ำ")["quantity"] == 2
+    assert r["merchant"] == "BKRENTGROUP"

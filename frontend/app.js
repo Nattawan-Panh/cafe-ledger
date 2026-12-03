@@ -60,21 +60,26 @@ $('#menuToggle').onclick = () => $('.sidebar').classList.toggle('open');
 $('#today').textContent = new Date().toLocaleDateString('th-TH', {day:'numeric', month:'long', year:'numeric'});
 
 /* ---------- system status ---------- */
+// แสดงสถานะระบบ (ถ้าหน้าเว็บไม่มีกล่องสถานะ ก็ข้ามไป — ไม่กระทบการทำงานอื่น)
+function showStatus(cls, title, detail) {
+  const dot = $('#statusDot'), t = $('#statusTitle'), d = $('#statusDetail');
+  if (dot) dot.className = 'status-dot' + cls;
+  if (t) t.textContent = title;
+  if (d) d.textContent = detail;
+}
 async function loadStatus() {
   try {
-    const s = state.status = await api('/health');
-    const ok = s.model.ready && s.ocr.ready;
-    $('#statusDot').className = 'status-dot' + (ok ? '' : ' warn');
-    $('#statusTitle').textContent = ok ? 'ระบบพร้อมใช้งาน' : 'ใช้งานได้บางส่วน';
-    $('#statusDetail').textContent = ok ? '' : [!s.ocr.ready && 'อ่านใบเสร็จอัตโนมัติไม่พร้อม', !s.model.ready && 'แนะนำหมวดหมู่ไม่พร้อม'].filter(Boolean).join(' • ') + ' — ยังกรอกรายการเองได้';
+    state.status = await api('/health');
   } catch (e) {
     state.status = null;
-    $('#statusDot').className = 'status-dot off';
-    $('#statusTitle').textContent = 'เชื่อมต่อระบบไม่ได้';
-    $('#statusDetail').textContent = 'กรุณาตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้า';
+    showStatus(' off', 'เชื่อมต่อระบบไม่ได้', 'กรุณาตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้า');
+    return;
   }
+  const s = state.status, ok = s.model.ready && s.ocr.ready;
+  showStatus(ok ? '' : ' warn', ok ? 'ระบบพร้อมใช้งาน' : 'ใช้งานได้บางส่วน',
+    ok ? '' : [!s.ocr.ready && 'อ่านใบเสร็จอัตโนมัติไม่พร้อม', !s.model.ready && 'แนะนำหมวดหมู่ไม่พร้อม'].filter(Boolean).join(' • ') + ' — ยังกรอกรายการเองได้');
 }
-const modelReady = () => !!state.status?.model.ready;
+const modelReady = () => state.status ? !!state.status.model.ready : true;
 
 /* ---------- shared UI ---------- */
 const catOpts = (sel, placeholder) => (placeholder ? `<option value="">${placeholder}</option>` : '') + CATS.map(c => `<option value="${c.name}"${c.name === sel ? ' selected' : ''}>${c.name}</option>`).join('');

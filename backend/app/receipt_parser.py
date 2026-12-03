@@ -82,7 +82,11 @@ def line_kind(line: str) -> str:
     return "other"
 
 
-PRICE_AT_END = re.compile(r"(?<![\d.,:/#\-])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?:บาท|฿|thb|b)?\s*$", re.I)
+# ราคาท้ายบรรทัด: 1,300.00 | 179,00 (OCR อ่านจุดเป็นจุลภาค) | 65.00 | 65
+PRICE_AT_END = re.compile(r"(?<![\d.,:/#\-])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+,\d{2}(?!\d)|\d+(?:\.\d{1,2})?)\s*(?:บาท|฿|thb|b)?\s*$", re.I)
+# คอลัมน์ "จำนวน  ราคาต่อหน่วย" ที่อยู่ก่อนราคารวม เช่น "ต้มปลาคัง 1 200.00 200.00"
+UNIT_COLUMNS = re.compile(r"\s+(?:(\d{1,3}|[lI|])\s+)?(\d[\d,]*[.,]\d{2})\s*$")
+QTY_COLUMN = re.compile(r"\s+(\d{1,3})\s*$")
 PRICE_ANY = re.compile(r"(?<![\d/:])(\d{1,3}(?:,\d{3})+(?:\.\d{2})|\d+\.\d{2}|\d+)(?![\d/:])")
 LEADING_QTY = re.compile(r"^\s*(\d{1,3})\s*(?:x|×|\*|@|ชิ้น|ea|pcs)?\s+(?=\D)", re.I)
 TRAILING_QTY = re.compile(r"\s+[x×%*]\s*(\d{1,3})\s*$", re.I)   # "ลาเต้ x2" (OCR อาจอ่าน x เป็น %)
@@ -93,10 +97,16 @@ DATE_WORD = re.compile(r"(\d{1,2})\s*([ก-๙a-zA-Z.]+?)\.?\s*(\d{2,4})")
 
 
 def _norm(s: str) -> str:
-    return s.translate(THAI_DIGITS).replace("​", "").strip()
+    s = s.translate(THAI_DIGITS).replace("\u200b", "")
+    # Tesseract มักแยก "ำ" เป็น "ํ" + "า" (เช่น "ยอดชําระ") -> รวมกลับเป็นตัวเดียว
+    s = re.sub("\u0e4d([\u0e48-\u0e4b]?)\u0e32", "\\1\u0e33", s)
+    s = s.replace("น้า", "น้ำ")               # "น้า" ไม่ใช่คำที่พบในใบเสร็จ = "น้ำ" ที่ OCR อ่านตกหล่น
+    return s.strip()
 
 
 def _amount(s: str) -> float:
+    if re.fullmatch(r"\d+,\d{2}", s):          # 179,00 = 179.00
+        return float(s.replace(",", "."))
     return float(s.replace(",", ""))
 
 
@@ -167,7 +177,8 @@ def parse_receipt(raw_text: str) -> dict:
     merchant = ""
     for l in lines[:5]:
         if len(LETTER.findall(l)) >= 3 and not _price(l) and not parse_date(l) and line_kind(l) == "other":
-            merchant = _clean_name(l)[:120]
+            # ตัดเศษตัวอักษรจากโลโก้ที่นำหน้า (คำละ 1–2 ตัวอักษร) เช่น "B i BKRENTGROUP"
+            merchant = re.sub(r"^(?:\S{1,2}\s+)+(?=\S{3,})", "", _clean_name(l))[:120]
             break
 
     totals, items, skipped = [], [], []
@@ -188,7 +199,13 @@ def parse_receipt(raw_text: str) -> dict:
         if kind == "meta" or ended or parse_date(l):
             skipped.append(l)
             continue
-        name = _clean_name(l[: m.start()])
+        head = l[: m.start()].rstrip()
+        qty = None
+        cols = UNIT_COLUMNS.search(head)
+        if cols and len(LETTER.findall(head[: cols.start()])) >= 2:
+            qty = int(cols.group(1)) if (cols.group(1) or "").isdigit() else (1 if cols.group(1) else None)
+            head = head[: cols.start()]
+        name = _clean_name(head)
         amount = _amount(m.group(1))
         if len(LETTER.findall(name)) < 2 or amount <= 0 or amount > 1_000_000:
             skipped.append(l)
@@ -200,17 +217,23 @@ def parse_receipt(raw_text: str) -> dict:
             ended = True
             skipped.append(l)
             continue
-        head = l[: m.start()].rstrip()
         qty_m = LEADING_QTY.match(head) or TRAILING_UNIT.search(head) or TRAILING_QTY.search(head)
-        items.append({"name": name[:120], "amount": round(amount, 2), "decimal": "." in m.group(1),
-                      "quantity": int(qty_m.group(1)) if qty_m else 1, "line": l})
+        items.append({"name": name[:120], "amount": round(amount, 2),
+                      "decimal": bool(re.search(r"[.,]\d{2}$", m.group(1))),
+                      "quantity": qty or (int(qty_m.group(1)) if qty_m else 1), "line": l, "head": head})
 
     # ถ้าราคาส่วนใหญ่มีทศนิยม (เช่น 65.00) ตัวเลขที่ไม่มีทศนิยมมักเป็นเลขโต๊ะ/คิว/จำนวน
     dec = sum(i["decimal"] for i in items)
     if dec >= 2 and dec >= 0.6 * len(items):
         skipped += [i["line"] for i in items if not i["decimal"]]
         items = [i for i in items if i["decimal"]]
-    items = [{k: v for k, v in i.items() if k not in ("decimal", "line")} for i in items]
+    tails = [QTY_COLUMN.search(i["head"]) for i in items]
+    if len(items) >= 3 and sum(bool(t) for t in tails) >= 0.6 * len(items):
+        for i, t in zip(items, tails):
+            if t and len(LETTER.findall(i["head"][: t.start()])) >= 2:
+                i["name"] = _clean_name(i["head"][: t.start()])
+                i["quantity"] = int(t.group(1)) or 1
+    items = [{k: v for k, v in i.items() if k not in ("decimal", "line", "head")} for i in items]
 
     items_sum = round(sum(i["amount"] for i in items), 2)
     total = max(totals) if totals else (items_sum or None)
