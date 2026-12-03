@@ -1,5 +1,5 @@
 'use strict';
-/* Café Ledger — ระบบบันทึกค่าใช้จ่ายร้าน */
+/* Pudding Café — ระบบบันทึกค่าใช้จ่ายร้าน */
 
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:8000/api' : '/api';
 const CATS = [
