@@ -32,23 +32,9 @@
 #reviewReceipt .file-preview{margin:14px 0 0}
 .guide-title{margin-top:4px!important}
 .source-pill{display:inline-block;margin-left:6px;font-size:9px;color:#8a9a80;background:#eef2ea;border-radius:10px;padding:1px 6px;vertical-align:middle}
-.mini-table{width:100%;min-width:0}.mini-table td,.mini-table th{padding:11px 8px}
-.cm{display:grid;gap:4px;font-size:10px}
-.cm div{padding:9px 4px;text-align:center;border-radius:5px;color:#554638}
-.cm .h{background:transparent;color:#9d9084;font-weight:500;padding:6px 2px;word-break:break-word}
-.curve-img{width:100%;border-radius:8px;border:1px solid var(--line)}
-.score-good{color:#5f7154}.score-mid{color:#9a7346}
-.banner{margin-bottom:18px}
 @media(max-width:780px){
   .items-head{display:none}
   .item-row{grid-template-columns:1fr 1fr 30px;grid-template-areas:"name name rm" "amt cat cat"}
   .item-row>.c-name{grid-area:name}.item-row>.c-amt{grid-area:amt}.item-row>.c-cat{grid-area:cat}.item-row>.row-remove{grid-area:rm}
   .review-cols{grid-template-columns:1fr}
 }
-.full-panel{margin-bottom:20px}
-.inner-cols{grid-template-columns:1fr 1.25fr;margin:0;align-items:start}
-.stage-row td{background:#faf8f4;color:#7a6a5c;font-weight:500;font-size:11px;letter-spacing:.3px}
-tr.chosen td{background:#f3f6ef}
-.delta-up{color:#5f7154;font-weight:600}.delta-down{color:#a8664f;font-weight:600}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;font-size:12px;margin-bottom:16px}.kv span{color:#9d9084}
-@media(max-width:780px){.inner-cols{grid-template-columns:1fr}}

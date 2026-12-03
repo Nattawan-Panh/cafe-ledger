@@ -89,7 +89,8 @@ def test_saved_record_matches_and_dashboard_totals(client):
     assert {d["date"]: d["total"] for d in s["daily"]} == {"2026-10-05": 285.5}
     cats = {c["category"]: c["total"] for c in s["by_category"]}
     assert cats["วัตถุดิบทำขนม"] == 189.5 and cats["อุปกรณ์ทำความสะอาด"] == 0
-    usage = client.get("/api/model").json()["usage"]
+    from backend.app.db import prediction_agreement
+    usage = prediction_agreement()
     assert usage["predicted_items"] == 2 and usage["accepted_without_change"] == 1
 
 
@@ -107,3 +108,17 @@ def test_edit_and_delete(client):
 def test_validation(client, bad):
     body = {"name": "x", "amount": 10, "date": "2026-11-01", "category": "อื่น ๆ", **bad}
     assert client.post("/api/expenses", json=body).status_code == 422
+
+
+def test_password_protection(monkeypatch):
+    import base64
+    import backend.app.main as m
+    monkeypatch.setattr(m, "APP_PASSWORD", "s3cret")
+    with TestClient(m.app) as c:
+        assert c.get("/api/health").status_code == 200            # health check ไม่ต้องใช้รหัส
+        assert c.get("/api/expenses").status_code == 401
+        assert c.get("/").status_code == 401
+        bad = base64.b64encode(b"cafe:wrong").decode()
+        assert c.get("/api/expenses", headers={"Authorization": f"Basic {bad}"}).status_code == 401
+        ok = base64.b64encode(b"cafe:s3cret").decode()
+        assert c.get("/api/expenses", headers={"Authorization": f"Basic {ok}"}).status_code == 200

@@ -1,4 +1,4 @@
-# Café Ledger — container สำหรับ deploy (Railway / Hugging Face Spaces / เครื่องใดก็ได้ที่มี Docker)
+# Café Ledger — container สำหรับ deploy (Railway หรือเครื่องใดก็ได้ที่มี Docker)
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     OMP_NUM_THREADS=1 \
     CAFE_DB_PATH=/data/cafe_ledger.db \
-    CAFE_SEED_DEMO=1
+    CAFE_SEED_DEMO=0
 
 # Tesseract OCR + ภาษาไทย/อังกฤษ (ติดตั้งบนเซิร์ฟเวอร์ ผู้ใช้ไม่ต้องติดตั้งเอง)
 RUN apt-get update \

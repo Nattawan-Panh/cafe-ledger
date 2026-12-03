@@ -1,5 +1,5 @@
 'use strict';
-/* Café Ledger — Frontend (เชื่อมต่อ FastAPI: OCR → LSTM → SQLite → Dashboard) */
+/* Café Ledger — ระบบบันทึกค่าใช้จ่ายร้าน */
 
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:8000/api' : '/api';
 const CATS = [
@@ -10,7 +10,7 @@ const CATS = [
   {name:'อื่น ๆ',color:'#c9b27e',bg:'#f8f0db'},
 ];
 const LOW_CONF = 0.6;
-const PAGES = {dashboard:'ภาพรวมค่าใช้จ่าย',scan:'อัปโหลดใบเสร็จ',review:'ตรวจสอบและจำแนก',history:'ประวัติค่าใช้จ่าย',reports:'รายงานและสถิติ',model:'ประสิทธิภาพโมเดล'};
+const PAGES = {dashboard:'ภาพรวมค่าใช้จ่าย',scan:'อัปโหลดใบเสร็จ',review:'ตรวจสอบและบันทึก',history:'ประวัติค่าใช้จ่าย',reports:'รายงานและสถิติ'};
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -29,7 +29,7 @@ async function api(path, opts = {}) {
   if (init.body && typeof init.body !== 'string' && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
   let res;
   try { res = await fetch(API + path, init); }
-  catch { throw new Error('เชื่อมต่อ Backend ไม่ได้ — ตรวจสอบว่ารันเซิร์ฟเวอร์อยู่ที่ http://127.0.0.1:8000'); }
+  catch { throw new Error('เชื่อมต่อระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'); }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -51,7 +51,7 @@ function go(page) {
   $$('.nav-item').forEach(e => e.classList.toggle('active', e.dataset.page === page));
   $('#crumb').textContent = PAGES[page];
   $('.sidebar').classList.remove('open');
-  ({dashboard: renderDashboard, history: renderHistory, reports: renderReports, model: renderModel}[page] || (() => {}))();
+  ({dashboard: renderDashboard, history: renderHistory, reports: renderReports}[page] || (() => {}))();
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
 $$('.nav-item').forEach(b => b.onclick = () => go(b.dataset.page));
@@ -65,14 +65,13 @@ async function loadStatus() {
     const s = state.status = await api('/health');
     const ok = s.model.ready && s.ocr.ready;
     $('#statusDot').className = 'status-dot' + (ok ? '' : ' warn');
-    $('#statusTitle').textContent = ok ? 'ระบบพร้อมใช้งาน' : 'ระบบพร้อมบางส่วน';
-    $('#statusDetail').textContent = `OCR ${s.ocr.ready ? '✓' : '✕'} • LSTM ${s.model.ready ? '✓' : '✕'} • Database ✓`;
-    if (!s.ocr.ready) $('#runOcr').title = s.ocr.error || '';
+    $('#statusTitle').textContent = ok ? 'ระบบพร้อมใช้งาน' : 'ใช้งานได้บางส่วน';
+    $('#statusDetail').textContent = ok ? '' : [!s.ocr.ready && 'อ่านใบเสร็จอัตโนมัติไม่พร้อม', !s.model.ready && 'แนะนำหมวดหมู่ไม่พร้อม'].filter(Boolean).join(' • ') + ' — ยังกรอกรายการเองได้';
   } catch (e) {
     state.status = null;
     $('#statusDot').className = 'status-dot off';
-    $('#statusTitle').textContent = 'ไม่ได้เชื่อมต่อ Backend';
-    $('#statusDetail').textContent = 'รัน uvicorn แล้วเปิด http://127.0.0.1:8000';
+    $('#statusTitle').textContent = 'เชื่อมต่อระบบไม่ได้';
+    $('#statusDetail').textContent = 'กรุณาตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้า';
   }
 }
 const modelReady = () => !!state.status?.model.ready;
@@ -88,7 +87,7 @@ function table(rows, actions) {
   if (!rows.length) return '<div class="empty">ยังไม่มีรายการค่าใช้จ่าย</div>';
   return `<div class="table-scroll"><table><thead><tr><th>รายการ</th><th>วันที่</th><th>หมวดหมู่</th><th>จำนวนเงิน</th>${actions ? '<th>จัดการ</th>' : ''}</tr></thead><tbody>${rows.map(x => {
     const c = catOf(x.category);
-    const src = x.source === 'ocr' ? '<span class="source-pill">OCR</span>' : '';
+    const src = x.source === 'ocr' ? '<span class="source-pill">ใบเสร็จ</span>' : '';
     return `<tr><td><strong>${escapeHtml(x.name)}</strong>${src}<div class="muted">${escapeHtml(x.merchant || '—')}</div></td><td>${escapeHtml(x.date)}</td><td><span class="category-pill" style="color:${c.color};background:${c.bg}">${escapeHtml(x.category)}</span></td><td>฿${money(x.amount)}</td>${actions ? `<td><button class="tiny-btn" data-edit="${escapeHtml(x.id)}" aria-label="แก้ไข">✎ แก้ไข</button> <button class="tiny-btn danger" data-delete="${escapeHtml(x.id)}" aria-label="ลบ">✕ ลบ</button></td>` : ''}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
@@ -150,13 +149,13 @@ $('#runOcr').onclick = async () => {
     $('#expenseDate').value = r.date || today();
     $('#merchant').value = r.merchant || '';
     state.rows = r.items.length ? r.items.map(i => newRow(i.name, i.amount)) : [newRow()];
-    $('#reviewTag').textContent = 'OCR + AI';
+    $('#reviewTag').textContent = 'จากใบเสร็จ';
     showReceiptPanel(true);
     renderRows();
     await predictRows(state.rows.filter(x => x.name));
     setStep(3);
     go('review');
-    toast(r.items.length ? `อ่านได้ ${r.items.length} รายการ — กรุณาตรวจสอบก่อนบันทึก` : 'OCR ไม่พบรายการสินค้า กรุณากรอกเอง');
+    toast(r.items.length ? `อ่านได้ ${r.items.length} รายการ — กรุณาตรวจสอบก่อนบันทึก` : 'ไม่พบรายการสินค้าในรูป กรุณากรอกเอง');
     if (!r.date) toast('ไม่พบวันที่ในใบเสร็จ ใช้วันที่วันนี้แทน — โปรดตรวจสอบ');
   } catch (e) { fail(e); }
   finally { busy(btn, false); }
@@ -175,10 +174,10 @@ function showReceiptPanel(on) {
 }
 
 function hintHtml(r) {
-  if (r.predicted == null) return state.status && !state.status.model.ready ? '<span>เลือกหมวดหมู่ด้วยตนเอง (โมเดลยังไม่พร้อม)</span>' : '';
+  if (r.predicted == null) return state.status && !state.status.model.ready ? '<span>ระบบแนะนำหมวดหมู่ไม่พร้อม กรุณาเลือกเอง</span>' : '';
   const low = r.confidence < LOW_CONF;
-  let h = `<span class="ai-pill${low ? ' low' : ''}">✦ AI: ${escapeHtml(r.predicted)} ${(r.confidence * 100).toFixed(0)}%${low ? ' • ควรตรวจสอบ' : ''}</span>`;
-  if (r.userSet && r.category !== r.predicted) h += '<span class="ai-pill user">แก้ไขโดยผู้ใช้</span>';
+  let h = `<span class="ai-pill${low ? ' low' : ''}">✦ แนะนำ: ${escapeHtml(r.predicted)}${low ? ' • ไม่แน่ใจ ควรตรวจสอบ' : ''}</span>`;
+  if (r.userSet && r.category !== r.predicted) h += '<span class="ai-pill user">เลือกเอง</span>';
   if (low && r.top[1]) h += `<button type="button" class="ai-alt" data-alt="${r.key}" data-cat="${escapeHtml(r.top[1].category)}">หรือ ${escapeHtml(r.top[1].category)}?</button>`;
   return h;
 }
@@ -251,12 +250,12 @@ $('#itemRows').addEventListener('click', e => {
 });
 $('#addRow').onclick = () => { state.rows.push(newRow()); renderRows(); $$('#itemRows [data-f=name]').pop()?.focus(); };
 $('#predictAll').onclick = async () => {
-  if (!modelReady()) { toast('โมเดล LSTM ยังไม่พร้อม — รัน python -m ml.train'); return; }
+  if (!modelReady()) { toast('ระบบแนะนำหมวดหมู่ไม่พร้อมใช้งานขณะนี้ กรุณาเลือกเอง'); return; }
   state.rows.forEach(r => r.userSet = false);
   busy($('#predictAll'), true);
   await predictRows(state.rows);
   busy($('#predictAll'), false);
-  toast('จำแนกหมวดหมู่ด้วย AI แล้ว');
+  toast('แนะนำหมวดหมู่ให้ใหม่แล้ว');
 };
 
 function resetForm(full = true) {
@@ -264,7 +263,7 @@ function resetForm(full = true) {
   $('#editId').value = '';
   $('#expenseDate').value = today();
   $('#formTitle').textContent = 'เพิ่มรายการค่าใช้จ่าย';
-  $('#reviewTag').textContent = 'Manual Review';
+  $('#reviewTag').textContent = 'กรอกเอง';
   if (full) { state.ocr = null; showReceiptPanel(false); }
   state.rows = [newRow()];
   renderRows();
@@ -373,8 +372,8 @@ $('#allMonths').onclick = () => { $('#reportMonth').value = ''; renderReports();
 
 /* ---------- CSV ---------- */
 function exportCsv(arr) {
-  const cols = ['วันที่', 'ชื่อสินค้า', 'หมวดหมู่', 'จำนวนเงิน', 'ร้านค้า/หมายเหตุ', 'หมวดที่ AI ทำนาย', 'ความมั่นใจ', 'ที่มา'];
-  const rows = arr.map(x => [x.date, x.name, x.category, x.amount, x.merchant || '', x.predicted_category || '', x.confidence ?? '', x.source]);
+  const cols = ['วันที่', 'ชื่อสินค้า', 'หมวดหมู่', 'จำนวนเงิน', 'ร้านค้า/หมายเหตุ'];
+  const rows = arr.map(x => [x.date, x.name, x.category, x.amount, x.merchant || '']);
   // ป้องกัน CSV/Formula injection เมื่อเปิดด้วย Excel
   const quote = x => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s) && isNaN(Number(s))) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const csv = '﻿' + [cols, ...rows].map(r => r.map(quote).join(',')).join('\r\n');
@@ -385,68 +384,6 @@ function exportCsv(arr) {
 }
 $('#exportCsv').onclick = () => exportCsv(state.historyRows);
 $('#reportExport').onclick = async () => { const m = $('#reportMonth').value; try { exportCsv(await api('/expenses' + (m ? '?month=' + m : ''))); } catch (e) { fail(e); } };
-
-/* ---------- 6. Model evaluation ---------- */
-async function renderModel() {
-  try {
-    const d = await api('/model');
-    const m = d.metrics, ex = d.experiments;
-    if (!m) { $('#modelMetrics').innerHTML = `<div class="empty">ยังไม่มีผลการฝึก — รัน <b>python -m ml.experiments</b> แล้ว <b>python -m ml.train</b></div>`; return; }
-    const t = m.test, f1Cls = t.macro_f1 >= m.target_macro_f1 ? 'score-good' : 'score-mid';
-    const bust = '?t=' + encodeURIComponent(m.trained_at + (ex?.created_at || ''));
-    $('#modelTag').textContent = `LSTM • ${m.chosen_optimizer.toUpperCase()} • ${m.trained_at}`;
-    $('#modelMetrics').innerHTML = metric('Macro F1-score (หลัก)', `<span class="${f1Cls}">${t.macro_f1.toFixed(3)}</span>`, '◎', `เป้าหมาย ≥ ${m.target_macro_f1.toFixed(2)} • โมเดลที่ใช้งาน`)
-      + metric('Accuracy', pct(t.accuracy), '✓', `ชุดทดสอบ ${m.split.test} รายการ`)
-      + metric('Macro Precision', pct(t.macro_precision), '◈', 'ความแม่นของหมวดที่ทำนาย')
-      + metric('Macro Recall', pct(t.macro_recall), '◷', 'ความครอบคลุมของแต่ละหมวด');
-
-    // ก่อน vs หลัง Tuning
-    if (ex) {
-      const rows = [['macro_f1', 'Macro F1'], ['accuracy', 'Accuracy'], ['macro_precision', 'Macro Precision'], ['macro_recall', 'Macro Recall']];
-      const ms = v => `${v.mean.toFixed(3)} <span class="muted">± ${v.sd.toFixed(3)}</span>`;
-      $('#beforeAfter').innerHTML = `<div class="table-scroll"><table class="mini-table"><thead><tr><th>ตัวชี้วัด</th><th>Baseline (ก่อน)</th><th>Final (หลัง)</th><th>เปลี่ยนแปลง</th></tr></thead><tbody>${
-        rows.map(([k, n]) => { const b = ex.test_before[k], a = ex.test_after[k], dlt = a.mean - b.mean;
-          return `<tr><td>${n}</td><td>${ms(b)}</td><td><b>${ms(a)}</b></td><td class="${dlt >= 0 ? 'delta-up' : 'delta-down'}">${dlt >= 0 ? '+' : ''}${dlt.toFixed(3)}</td></tr>`; }).join('')
-      }</tbody></table></div><div class="notice subtle">ค่าเฉลี่ย ± SD จาก ${ex.seeds.length} seeds (${ex.seeds.join(', ')}) • ชุดทดสอบใช้ครั้งเดียวหลังเลือกการตั้งค่าเสร็จ</div>`;
-      $('#beforeAfterImg').src = API + '/model/plots/before_after_tuning.png' + bust;
-      let stage = '';
-      $('#tuningTable').innerHTML = `<div class="table-scroll"><table class="mini-table"><thead><tr><th>การตั้งค่า</th><th>Val Macro F1 (mean ± SD)</th><th>Val Accuracy</th><th>Epoch ที่ใช้</th><th>เวลา/รอบ</th><th></th></tr></thead><tbody>${
-        ex.runs.map(r => { let h = '';
-          if (r.stage !== stage) { stage = r.stage; h = `<tr class="stage-row"><td colspan="6">${escapeHtml(stage)}</td></tr>`; }
-          return h + `<tr class="${r.chosen ? 'chosen' : ''}"><td>${escapeHtml(r.label)}</td><td><b>${r.val_f1_mean.toFixed(4)}</b> <span class="muted">± ${r.val_f1_sd.toFixed(4)}</span></td><td>${pct(r.val_acc_mean)}</td><td>${r.used_epoch_mean.toFixed(1)}</td><td>${r.seconds_mean.toFixed(0)}s</td><td>${r.chosen ? '<span class="source-pill">เลือก</span>' : ''}</td></tr>`;
-        }).join('')}</tbody></table></div><div class="notice subtle">เปลี่ยนค่าเมื่อ Val Macro F1 ดีขึ้นอย่างน้อย ${ex.min_gain} เท่านั้น เพื่อไม่ให้เลือกตามความผันผวนของการสุ่ม</div>`;
-      $('#stagesImg').src = API + '/model/plots/tuning_stages.png' + bust;
-      $('#optImg').src = API + '/model/plots/optimizer_comparison.png' + bust;
-    } else {
-      $('#beforeAfter').innerHTML = $('#tuningTable').innerHTML = '<div class="empty">ยังไม่มีผลการทดลอง — รัน <b>python -m ml.experiments</b></div>';
-    }
-
-    $('#perClass').innerHTML = `<div class="table-scroll"><table class="mini-table"><thead><tr><th>หมวดหมู่</th><th>Precision</th><th>Recall</th><th>F1</th><th>จำนวน</th></tr></thead><tbody>${
-      Object.entries(m.per_class).map(([c, v]) => `<tr><td><span class="category-pill" style="color:${catOf(c).color};background:${catOf(c).bg}">${escapeHtml(c)}</span></td><td>${v.precision.toFixed(2)}</td><td>${v.recall.toFixed(2)}</td><td><b>${v['f1-score'].toFixed(2)}</b></td><td>${v.support}</td></tr>`).join('')}</tbody></table></div>`;
-    const cm = m.confusion_matrix, n = cm.length, mx = Math.max(...cm.flat(), 1);
-    const short = ['ขนม', 'เครื่องดื่ม', 'บรรจุภัณฑ์', 'ทำความสะอาด', 'อื่น ๆ'];
-    let g = `<div class="cm" style="grid-template-columns:72px repeat(${n},1fr)"><div class="h"></div>${short.map(s => `<div class="h">${s}</div>`).join('')}`;
-    cm.forEach((row, i) => {
-      g += `<div class="h">${short[i]}</div>` + row.map((v, j) => {
-        const a = v / mx;
-        const bg = i === j ? `rgba(114,83,62,${0.12 + a * 0.75})` : (v ? `rgba(201,141,125,${0.15 + a * 0.6})` : '#faf8f4');
-        return `<div style="background:${bg};color:${a > .55 ? '#fff' : '#554638'}" title="จริง: ${CATS[i].name} → ทำนาย: ${CATS[j].name}">${v}</div>`;
-      }).join('');
-    });
-    $('#confusion').innerHTML = g + '</div>';
-
-    const c = m.config || {};
-    const kv = [['Optimizer', `${(c.optimizer || '').toUpperCase()}${c.optimizer === 'sgd' ? ' + momentum ' + c.momentum : ''}`], ['Learning rate', `${c.lr} (${c.scheduler === 'none' ? 'คงที่' : c.scheduler})`],
-      ['Batch size', c.batch], ['Epochs', `${c.early_stopping ? 'early stopping, patience ' + c.patience + ' (สูงสุด ' + c.epochs + ')' : c.epochs + ' (ไม่มี early stopping)'} • ใช้ epoch ${m.used_epoch}`],
-      ['Dropout / L2', `${c.dropout} / ${c.weight_decay}`], ['Class weights', c.class_weights ? 'ใช้' : 'ไม่ใช้'], ['สถาปัตยกรรม', `Embedding ${c.embed} → BiLSTM ${c.hidden} → Dropout → Linear 5`]];
-    $('#finalConfig').innerHTML = `<div class="kv">${kv.map(([k, v]) => `<span>${k}</span><b>${escapeHtml(v)}</b>`).join('')}</div>`;
-    const u = d.usage;
-    $('#splitNote').innerHTML = `แบ่งข้อมูลแบบ <b>${escapeHtml(m.split.method)}</b> (train ${m.split.train} / val ${m.split.val} / test ${m.split.test}) — ชุดทดสอบเป็นสินค้าที่โมเดลไม่เคยเห็นตอนฝึก`
-      + (d.stratified_test ? `<br>เทียบกับการสุ่มแบบ stratified (สินค้าที่เคยเห็น แต่ชื่อ/ยี่ห้อ/ขนาดต่างกัน): Macro F1 = <b>${d.stratified_test.macro_f1.toFixed(3)}</b>` : '')
-      + `<br>การใช้งานจริง: AI ทำนาย ${u.predicted_items} รายการ ผู้ใช้ยอมรับโดยไม่แก้ไข <b>${pct(u.agreement_rate)}</b>`;
-    $('#curveImg').src = API + '/model/plots/training_curves.png' + bust;
-  } catch (e) { $('#modelMetrics').innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`; }
-}
 
 /* ---------- init ---------- */
 resetForm(true);

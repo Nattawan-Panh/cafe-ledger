@@ -5,18 +5,20 @@
 """
 from __future__ import annotations
 
-import json
+import base64
+import logging
 import os
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from collections import defaultdict
 from datetime import date as Date
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,7 +26,7 @@ from ml.categories import CATEGORIES, CATEGORY_NAMES
 
 from . import db, ocr
 from .classifier import classifier
-from .config import ARTIFACT_DIR, FRONTEND_DIR, MAX_UPLOAD_BYTES, METRICS_PATH
+from .config import FRONTEND_DIR, MAX_UPLOAD_BYTES
 from .receipt_parser import parse_receipt
 
 @asynccontextmanager
@@ -37,8 +39,35 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+log = logging.getLogger("cafe_ledger")
+
 app = FastAPI(title="Café Ledger API", version="1.0.0", lifespan=lifespan,
               description="ระบบจัดการและจำแนกค่าใช้จ่ายอัจฉริยะสำหรับคาเฟ่ขนมหวาน")
+# ---------- รหัสผ่านเข้าใช้งาน (เปิดเมื่อกำหนดตัวแปร CAFE_PASSWORD) ----------
+APP_USER = os.getenv("CAFE_USER", "cafe")
+APP_PASSWORD = os.getenv("CAFE_PASSWORD", "")
+
+
+def _authorized(header: str) -> bool:
+    if not header.startswith("Basic "):
+        return False
+    try:
+        user, _, pwd = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return secrets.compare_digest(user.encode(), APP_USER.encode()) and \
+        secrets.compare_digest(pwd.encode(), APP_PASSWORD.encode())
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    if APP_PASSWORD and request.url.path != "/api/health" and \
+            not _authorized(request.headers.get("authorization", "")):
+        return Response("กรุณาเข้าสู่ระบบ", status_code=401, media_type="text/plain; charset=utf-8",
+                        headers={"WWW-Authenticate": 'Basic realm="Cafe Ledger", charset="UTF-8"'})
+    return await call_next(request)
+
+
 app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -129,6 +158,10 @@ async def ocr_receipt(file: UploadFile = File(...)):
         raise HTTPException(400, "ไม่พบไฟล์ภาพ")
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "ไฟล์ต้องไม่เกิน 8 MB")
+    status = ocr.available()
+    if not status["ready"]:
+        log.error("OCR not available: %s", status["error"])
+        raise HTTPException(503, "ระบบอ่านใบเสร็จไม่พร้อมใช้งานขณะนี้ กรุณากรอกรายการเอง")
     try:
         text = await run_in_threadpool(ocr.read_text, data)
     except ocr.OCRError as e:
@@ -146,7 +179,8 @@ def parse_text(body: ParseTextIn):
 @app.post("/api/predict")
 def predict(body: PredictIn):
     if not classifier.ready:
-        raise HTTPException(503, classifier.error or "โมเดลยังไม่พร้อมใช้งาน")
+        log.error("Classifier not ready: %s", classifier.error)
+        raise HTTPException(503, "ระบบแนะนำหมวดหมู่ไม่พร้อมใช้งานขณะนี้ กรุณาเลือกหมวดหมู่เอง")
     names = [n.strip()[:120] for n in body.names]
     if any(not n for n in names):
         raise HTTPException(400, "ชื่อสินค้าต้องไม่ว่าง")
@@ -234,42 +268,6 @@ def summary(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$"), trend_months: i
         "monthly_trend": trend,
         "this_month_total": round(per_month.get(this_month, 0.0), 2),
     }
-
-
-# ---------- model evaluation ----------
-@app.get("/api/model")
-def model_info():
-    def read(path):
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-
-    metrics = read(METRICS_PATH)
-    if metrics:
-        metrics.pop("history", None)
-    experiments = read(ARTIFACT_DIR / "experiments.json")
-    if experiments:
-        experiments.pop("curves", None)
-    ref = read(ARTIFACT_DIR / "stratified" / "metrics.json")
-    return {"ready": classifier.ready, "error": classifier.error, "metrics": metrics,
-            "experiments": experiments, "stratified_test": ref["test"] if ref else None,
-            "usage": db.prediction_agreement()}
-
-
-PLOTS = Literal["training_curves.png", "confusion_matrix.png", "tuning_stages.png",
-                "optimizer_comparison.png", "before_after_tuning.png"]
-
-
-@app.get("/api/model/plots/{name}")
-def model_plot(name: PLOTS):
-    path = ARTIFACT_DIR / name
-    if not path.exists():
-        raise HTTPException(404, "ยังไม่มีกราฟ — รัน python -m ml.experiments และ python -m ml.train")
-    return FileResponse(path, media_type="image/png")
-
-
-@app.post("/api/model/reload")
-def reload_model():
-    classifier.load()
-    return {"ready": classifier.ready, "error": classifier.error}
 
 
 # ---------- frontend ----------
